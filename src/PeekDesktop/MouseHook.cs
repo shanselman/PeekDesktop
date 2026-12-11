@@ -103,6 +103,7 @@ public sealed class MouseHook : IDisposable
     // Must be stored as a field to prevent GC collection while the hook is active.
     private NativeMethods.LowLevelMouseProc? _hookProc;
     private bool _requireDoubleClick;
+    private bool _useMiddleClick;
     private bool _monitorDesktopClicks;
     private bool _monitorTaskbarClicks;
 
@@ -121,6 +122,27 @@ public sealed class MouseHook : IDisposable
             _clickTracker.Reset();
         }
     }
+
+    internal bool UseMiddleClick
+    {
+        get => _useMiddleClick;
+        set
+        {
+            if (_useMiddleClick == value)
+                return;
+
+            _useMiddleClick = value;
+            _clickTracker.Reset();
+        }
+    }
+
+    internal bool RequiresDoubleClick => RequireDoubleClick && !UseMiddleClick;
+
+    internal bool IsActivationButtonDown(int message) =>
+        message == (UseMiddleClick ? NativeMethods.WM_MBUTTONDOWN : NativeMethods.WM_LBUTTONDOWN);
+
+    internal bool IsActivationButtonUp(int message) =>
+        message == (UseMiddleClick ? NativeMethods.WM_MBUTTONUP : NativeMethods.WM_LBUTTONUP);
 
     internal bool MonitorDesktopClicks
     {
@@ -149,17 +171,17 @@ public sealed class MouseHook : IDisposable
     }
 
     /// <summary>
-    /// Raised (on the UI thread) when a left-click on empty desktop wallpaper is detected.
+    /// Raised (on the UI thread) when a click on empty desktop wallpaper is detected.
     /// </summary>
     public event EventHandler? DesktopClicked;
 
     /// <summary>
-    /// Raised (on the UI thread) when a left-click lands on a desktop icon.
+    /// Raised (on the UI thread) when a click lands on a desktop icon.
     /// </summary>
     public event EventHandler? DesktopIconClicked;
 
     /// <summary>
-    /// Raised (on the UI thread) when a left-click lands on empty taskbar space.
+    /// Raised (on the UI thread) when a click lands on empty taskbar space.
     /// </summary>
     public event EventHandler? TaskbarClicked;
 
@@ -205,7 +227,7 @@ public sealed class MouseHook : IDisposable
         {
             int message = wParam.ToInt32();
 
-            if (message == NativeMethods.WM_LBUTTONDOWN)
+            if (IsActivationButtonDown(message))
             {
                 var hookStruct = *(NativeMethods.MSLLHOOKSTRUCT*)lParam;
                 NativeMethods.POINT clickPoint = hookStruct.pt;
@@ -224,7 +246,7 @@ public sealed class MouseHook : IDisposable
                 _clickTracker.TryBeginClick(
                     windowUnderCursor,
                     clickPoint,
-                    RequireDoubleClick,
+                    RequiresDoubleClick,
                     Environment.TickCount64,
                     NativeMethods.GetDoubleClickTime(),
                     NativeMethods.GetSystemMetrics(NativeMethods.SM_CXDOUBLECLK) / 2,
@@ -241,7 +263,7 @@ public sealed class MouseHook : IDisposable
                     AppDiagnostics.Log("Pending peek click cancelled (drag detected)");
                 }
             }
-            else if (message == NativeMethods.WM_LBUTTONUP && _clickTracker.HasPendingClick)
+            else if (IsActivationButtonUp(message) && _clickTracker.HasPendingClick)
             {
                 var hookStruct = *(NativeMethods.MSLLHOOKSTRUCT*)lParam;
                 if (!_clickTracker.TryCompleteClick(

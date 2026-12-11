@@ -27,6 +27,7 @@ internal static class Program
         RunTest("Version info smoke", options, failures, VersionInfoSmoke);
         RunTest("Notification state stress", options, failures, NotificationStateStress);
         RunTest("Malformed input contracts", options, failures, MalformedInputContracts);
+        RunTest("Mouse button configuration", options, failures, MouseButtonConfiguration);
         RunTest("Mouse click routing logic", options, failures, MouseClickRoutingLogic);
         RunTest($"Leak probe ({options.Iterations:N0} iterations)", options, failures, () => LeakProbe(options));
 
@@ -112,6 +113,43 @@ internal static class Program
         bool hasAccessibleDetails = NativeMethods.TryGetAccessibleDetailsAtPoint(point, out int role, out string name);
         if (hasAccessibleDetails || role != 0 || name.Length != 0)
             throw new InvalidOperationException("Accessible details baseline contract was violated.");
+    }
+
+    private static void MouseButtonConfiguration()
+    {
+        var settings = Settings.DeserializeUtf8("{}"u8);
+        if (settings.UseMiddleClick)
+            throw new InvalidOperationException("Middle-click should be disabled for existing settings.");
+
+        settings.UseMiddleClick = true;
+        settings.RequireDoubleClick = true;
+        settings = Settings.DeserializeUtf8(settings.SerializeUtf8());
+        if (!settings.UseMiddleClick || !settings.RequireDoubleClick)
+            throw new InvalidOperationException("Mouse button settings did not round-trip.");
+
+        using var hook = new MouseHook(_ => { }) { RequireDoubleClick = settings.RequireDoubleClick };
+        if (!hook.IsActivationButtonDown(NativeMethods.WM_LBUTTONDOWN)
+            || !hook.IsActivationButtonUp(NativeMethods.WM_LBUTTONUP)
+            || hook.IsActivationButtonDown(NativeMethods.WM_MBUTTONDOWN)
+            || hook.IsActivationButtonUp(NativeMethods.WM_MBUTTONUP)
+            || !hook.RequiresDoubleClick)
+        {
+            throw new InvalidOperationException("Left-button activation was not preserved.");
+        }
+
+        hook.UseMiddleClick = true;
+        if (!hook.IsActivationButtonDown(NativeMethods.WM_MBUTTONDOWN)
+            || !hook.IsActivationButtonUp(NativeMethods.WM_MBUTTONUP)
+            || hook.IsActivationButtonDown(NativeMethods.WM_LBUTTONDOWN)
+            || hook.IsActivationButtonUp(NativeMethods.WM_LBUTTONUP)
+            || hook.RequiresDoubleClick)
+        {
+            throw new InvalidOperationException("Middle-button activation was not selected exclusively as a single click.");
+        }
+
+        hook.UseMiddleClick = false;
+        if (!hook.RequiresDoubleClick || !hook.IsActivationButtonDown(NativeMethods.WM_LBUTTONDOWN))
+            throw new InvalidOperationException("Switching back did not restore left-button double-click mode.");
     }
 
     private static void MouseClickRoutingLogic()

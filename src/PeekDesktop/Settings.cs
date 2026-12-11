@@ -21,6 +21,7 @@ public sealed class Settings
     public bool Enabled { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
     public bool RequireDoubleClick { get; set; } = false;
+    public bool UseMiddleClick { get; set; } = false;
     public bool PauseWhileFullscreenAppActive { get; set; } = true;
     public bool PeekOnDesktopClick { get; set; } = true;
     public bool PeekOnTaskbarClick { get; set; } = false;
@@ -89,7 +90,7 @@ public sealed class Settings
         };
     }
 
-    private static Settings DeserializeUtf8(ReadOnlySpan<byte> utf8Json)
+    internal static Settings DeserializeUtf8(ReadOnlySpan<byte> utf8Json)
     {
         var settings = new Settings();
         var reader = new Utf8JsonReader(utf8Json);
@@ -119,6 +120,11 @@ public sealed class Settings
             {
                 reader.Read();
                 settings.RequireDoubleClick = reader.GetBoolean();
+            }
+            else if (reader.ValueTextEquals("UseMiddleClick"u8))
+            {
+                reader.Read();
+                settings.UseMiddleClick = reader.GetBoolean();
             }
             else if (reader.ValueTextEquals("PauseWhileFullscreenAppActive"u8))
             {
@@ -183,7 +189,7 @@ public sealed class Settings
         return false;
     }
 
-    private byte[] SerializeUtf8()
+    internal byte[] SerializeUtf8()
     {
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true });
@@ -192,6 +198,7 @@ public sealed class Settings
         writer.WriteBoolean("Enabled"u8, Enabled);
         writer.WriteBoolean("StartWithWindows"u8, StartWithWindows);
         writer.WriteBoolean("RequireDoubleClick"u8, RequireDoubleClick);
+        writer.WriteBoolean("UseMiddleClick"u8, UseMiddleClick);
         writer.WriteBoolean("PauseWhileFullscreenAppActive"u8, PauseWhileFullscreenAppActive);
         writer.WriteBoolean("PeekOnDesktopClick"u8, PeekOnDesktopClick);
         writer.WriteBoolean("PeekOnTaskbarClick"u8, PeekOnTaskbarClick);

@@ -18,6 +18,7 @@ internal sealed class TrayIcon : IDisposable
     private const uint ID_TASKBAR_CLICK = 5;
     private const uint ID_RESTORE_ON_APP_OPEN = 6;
     private const uint ID_DESKTOP_CLICK = 7;
+    private const uint ID_MIDDLECLICK = 8;
     private const uint ID_MODE_MINIMIZE = 10;
     private const uint ID_MODE_FLYAWAY = 11;
     private const uint ID_MODE_NATIVE = 12;
@@ -103,7 +104,8 @@ internal sealed class TrayIcon : IDisposable
 
         menu.AddItem(ID_ENABLED, "Enabled", ToggleEnabled, _settings.Enabled);
         menu.AddItem(ID_STARTUP, "Start with Windows", ToggleStartup, _settings.StartWithWindows);
-        menu.AddItem(ID_DOUBLECLICK, "Require Double-Click", ToggleDoubleClick, _settings.RequireDoubleClick);
+        menu.AddItem(ID_DOUBLECLICK, "Require Double-Click (Left Button)", ToggleDoubleClick, _settings.RequireDoubleClick);
+        menu.AddItem(ID_MIDDLECLICK, "Use Middle-Click", ToggleMiddleClick, _settings.UseMiddleClick);
         menu.AddItem(ID_DESKTOP_CLICK, "Peek on Desktop Click", ToggleDesktopClick, _settings.PeekOnDesktopClick);
         menu.AddItem(ID_TASKBAR_CLICK, "Peek on Taskbar Click", ToggleTaskbarClick, _settings.PeekOnTaskbarClick);
         menu.AddItem(ID_RESTORE_ON_APP_OPEN, "Restore All Windows on App Switch", ToggleRestoreOnAppOpen, _settings.RestoreHiddenWindowsOnAppOpen);
@@ -145,6 +147,13 @@ internal sealed class TrayIcon : IDisposable
     {
         _settings.RequireDoubleClick = !_settings.RequireDoubleClick;
         _desktopPeek.SetRequireDoubleClick(_settings.RequireDoubleClick);
+        _settings.Save();
+    }
+
+    private void ToggleMiddleClick()
+    {
+        _settings.UseMiddleClick = !_settings.UseMiddleClick;
+        _desktopPeek.SetUseMiddleClick(_settings.UseMiddleClick);
         _settings.Save();
     }
 
