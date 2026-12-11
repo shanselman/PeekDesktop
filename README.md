@@ -2,7 +2,7 @@
 
 **Click empty desktop wallpaper (or empty taskbar area) to reveal your desktop — just like macOS Sonoma.**
 
-PeekDesktop brings macOS Sonoma's "click wallpaper to reveal desktop" feature to Windows 10 and 11. By default it uses Explorer's native **Show Desktop** behavior, and it also includes an optional **Fly Away** experimental style plus tray toggles for **Require Double-Click**, **Peek on Desktop Click**, and **Peek on Taskbar Click**. Click or drag desktop icons normally without accidentally triggering peek. When you're done, click any window, the taskbar, or the wallpaper again and everything comes right back where it was.
+PeekDesktop brings macOS Sonoma's "click wallpaper to reveal desktop" feature to Windows 10 and 11. By default it uses Explorer's native **Show Desktop** behavior, and it also includes an optional **Fly Away** experimental style plus tray toggles for **Require Double-Click**, **Use Middle-Click**, **Peek on Desktop Click**, and **Peek on Taskbar Click**. Click or drag desktop icons normally without accidentally triggering peek. When you're done, click any window, the taskbar, or the wallpaper again and everything comes right back where it was.
 
 <p align="center">
   <img src="img/demo.gif" alt="PeekDesktop demo showing windows minimizing when you click the wallpaper" width="900" />
@@ -69,7 +69,8 @@ Right-click the tray icon for options:
 
 - ✅ **Enabled** — toggle the peek feature on/off
 - 🔁 **Start with Windows** — launch automatically at login
-- 🖱️ **Require Double-Click** — optionally require a double-click on the desktop to trigger peek
+- 🖱️ **Require Double-Click (Left Button)** — optionally require a double-click to trigger peek when using the left button
+- 🖱️ **Use Middle-Click** — use a single middle-click instead of left-click for desktop and taskbar triggers; the left-button double-click setting is retained but ignored while enabled
 - 🎮 **Pause While Gaming / Full-Screen** — on by default for exclusive full-screen and known gaming fullscreen apps
 - 🖥️ **Peek on Desktop Click** — on by default; turn it off for taskbar-only activation
 - 📌 **Peek on Taskbar Click** — optionally trigger peek from empty taskbar space

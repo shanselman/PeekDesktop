@@ -51,6 +51,7 @@ public sealed class DesktopPeek : IDisposable
         _mouseHook = new MouseHook(beginInvoke)
         {
             RequireDoubleClick = settings.RequireDoubleClick,
+            UseMiddleClick = settings.UseMiddleClick,
             MonitorDesktopClicks = settings.PeekOnDesktopClick,
             MonitorTaskbarClicks = settings.PeekOnTaskbarClick
         };
@@ -69,6 +70,12 @@ public sealed class DesktopPeek : IDisposable
     {
         _mouseHook.RequireDoubleClick = requireDoubleClick;
         AppDiagnostics.Log($"RequireDoubleClick set to {requireDoubleClick}");
+    }
+
+    public void SetUseMiddleClick(bool useMiddleClick)
+    {
+        _mouseHook.UseMiddleClick = useMiddleClick;
+        AppDiagnostics.Log($"UseMiddleClick set to {useMiddleClick}");
     }
 
     public void SetPeekOnTaskbarClick(bool enabled)
