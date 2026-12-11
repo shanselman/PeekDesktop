@@ -18,10 +18,10 @@ Technical documentation for PeekDesktop's in-place auto-update system. Zero exte
 ┌─────────────────────────────────────────────────────────────────┐
 │ 1. Query GitHub API: /repos/shanselman/PeekDesktop/releases/latest │
 │ 2. Parse assets[] array → pick correct zip (x64 or arm64)      │
-│ 3. Download zip to %TEMP%\PeekDesktop-update-{guid}.zip         │
-│ 4. Extract PeekDesktop.exe → same directory as PeekDesktop.new.exe │
-│ 5. Verify Authenticode signature + signer identity              │
-│ 6. Preflight: verify directory is writable                      │
+│ 3. Preflight: verify exe directory is writable                  │
+│ 4. Download zip to %TEMP%\PeekDesktop-update-{guid}.zip         │
+│ 5. Extract PeekDesktop.exe → same directory as PeekDesktop.new.exe │
+│ 6. Verify Authenticode signature + signer identity              │
 │ 7. Rename PeekDesktop.exe → PeekDesktop.old.exe                 │
 │ 8. Rename PeekDesktop.new.exe → PeekDesktop.exe                 │
 │ 9. Launch new PeekDesktop.exe --restarting                      │
@@ -88,6 +88,10 @@ Step 4: Remove tray icon, release mutex, Environment.Exit(0)
 
 The autostart registry entry (`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\PeekDesktop`) stores the **exact exe path**. If the new exe doesn't land at exactly the same path with the same filename, "Start with Windows" breaks. That's why we do in-place replacement, not "install to a new version folder."
 
+### Protected Installation Folders
+
+The updater runs with the app's current permissions; it does not request elevation. If the executable is in a protected folder such as `Program Files`, update it through the package manager used to install it, or download the release and install it manually. Alternatively, run PeekDesktop from a user-writable folder for in-place updates. If you move it, toggle "Start with Windows" off and on to update the saved path.
+
 ### Rollback on Failure
 
 If any step fails after the rename:
@@ -148,7 +152,7 @@ The launch happens **before** the mutex release — if `CreateProcessW` fails, t
 
 ### Interop Harness Tests
 
-7 auto-updater tests in `PeekDesktop.InteropHarness`:
+8 auto-updater tests in `PeekDesktop.InteropHarness`:
 
 | Test | What it covers |
 |------|---------------|
@@ -159,6 +163,7 @@ The launch happens **before** the mutex release — if `CreateProcessW` fails, t
 | WinHttp download to file | `Get()` + `DownloadToFile()` against real HTTPS endpoints |
 | Zip extraction round-trip | Create zip → extract `PeekDesktop.exe` → verify content |
 | WinVerifyTrust state cleanup | 100 calls with no handle leak |
+| Update permission handling | Writable and unavailable folders, permission guidance, and unrelated errors |
 
 Run with: `dotnet run --project src\PeekDesktop.InteropHarness\PeekDesktop.InteropHarness.csproj`
 
@@ -216,3 +221,5 @@ Users on v0.8.5 and earlier have the old `AppUpdater` that only opens the browse
 3. From that point forward, all updates are automatic via this auto-updater
 
 This is an inherent one-time transition — there's no way to silently upgrade the updater itself without the user installing the new version first.
+
+Likewise, versions that encounter the permission error before this fix need a manual or package-manager update first.

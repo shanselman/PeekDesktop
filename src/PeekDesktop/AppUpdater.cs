@@ -14,6 +14,11 @@ internal sealed class AppUpdater
 {
     private const string LatestReleaseApiUrl = "https://api.github.com/repos/shanselman/PeekDesktop/releases/latest";
     private const string ReleasesPageUrl = "https://github.com/shanselman/PeekDesktop/releases/latest";
+    private const string UpdatePermissionMessage =
+        "PeekDesktop doesn't have permission to update its files. The installation folder may be protected, " +
+        "such as Program Files, or the temporary folder may not be writable.\n\n" +
+        "Update using your package manager, or download the latest release manually. " +
+        "For automatic updates, run PeekDesktop from a folder you can write to, such as a folder in your user profile.";
 
     private readonly Win32MessageLoop? _messageLoop;
     private int _isChecking;
@@ -180,6 +185,9 @@ internal sealed class AppUpdater
 
             try
             {
+                if (!CanWriteToDirectory(exeDir))
+                    throw new UnauthorizedAccessException();
+
                 // Step 1: Download zip to %TEMP%
                 await Task.Run(() =>
                     WinHttp.DownloadToFile(assetUrl, "PeekDesktop", tempZipPath, timeoutSeconds: 120));
@@ -200,26 +208,18 @@ internal sealed class AppUpdater
                         "The update has been cancelled for your safety.");
                 }
 
-                // Step 4: Preflight — verify we can write to the exe directory
-                if (!CanWriteToDirectory(exeDir))
-                {
-                    throw new InvalidOperationException(
-                        "PeekDesktop cannot update itself in this folder (permission denied).\n\n" +
-                        "Move PeekDesktop to a user-writable folder, or download the update manually.");
-                }
-
-                // Step 5: Rename dance — swap the exe in place
+                // Step 4: Rename dance — swap the exe in place
                 File.Move(exePath, oldExePath, overwrite: true);
                 AppDiagnostics.Log("Renamed current exe to .old");
 
                 File.Move(newExePath, exePath);
                 AppDiagnostics.Log("Renamed new exe into place");
 
-                // Step 6: Clean up temp zip
+                // Step 5: Clean up temp zip
                 try { File.Delete(tempZipPath); }
                 catch { /* best effort */ }
 
-                // Step 7: Relaunch — launch FIRST, then release mutex and exit
+                // Step 6: Relaunch — launch FIRST, then release mutex and exit
                 AppDiagnostics.Log("Update complete — relaunching PeekDesktop");
 
                 if (!NativeMethods.LaunchProcess(exePath, "--restarting"))
@@ -269,7 +269,7 @@ internal sealed class AppUpdater
 
             NativeMethods.MessageBoxW(
                 IntPtr.Zero,
-                $"PeekDesktop couldn't install the update.\n\n{ex.Message}",
+                $"PeekDesktop couldn't install the update.\n\n{GetUpdateErrorMessage(ex)}",
                 "Update Error",
                 NativeMethods.MB_OK | NativeMethods.MB_ICONERROR);
         }
@@ -376,7 +376,10 @@ internal sealed class AppUpdater
         catch { /* best effort */ }
     }
 
-    private static bool CanWriteToDirectory(string dirPath)
+    internal static string GetUpdateErrorMessage(Exception ex) =>
+        ex is UnauthorizedAccessException ? UpdatePermissionMessage : ex.Message;
+
+    internal static bool CanWriteToDirectory(string dirPath)
     {
         string testFile = Path.Combine(dirPath, $".peekdesktop-write-test-{Guid.NewGuid():N}");
         try
