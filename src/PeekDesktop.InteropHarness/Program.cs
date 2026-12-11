@@ -38,6 +38,7 @@ internal static class Program
         RunTest("WinHttp download to file", options, failures, WinHttpDownloadToFile);
         RunTest("Zip extraction round-trip", options, failures, ZipExtractionRoundTrip);
         RunTest("WinVerifyTrust state cleanup", options, failures, WinVerifyTrustStateCleanup);
+        RunTest("Update permission handling", options, failures, UpdatePermissionHandling);
 
         if (failures.Count == 0)
         {
@@ -543,6 +544,31 @@ internal static class Program
     }
 
     // --- Auto-updater tests ---
+
+    private static void UpdatePermissionHandling()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"peekdesktop-test-permissions-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            if (!AppUpdater.CanWriteToDirectory(tempDir))
+                throw new InvalidOperationException("Writable directory was rejected.");
+            if (Directory.GetFiles(tempDir).Length != 0)
+                throw new InvalidOperationException("Write test left a file behind.");
+            if (AppUpdater.CanWriteToDirectory(Path.Combine(tempDir, "missing")))
+                throw new InvalidOperationException("Missing directory was accepted.");
+
+            string permissionMessage = AppUpdater.GetUpdateErrorMessage(new UnauthorizedAccessException());
+            if (!permissionMessage.Contains("Program Files") || !permissionMessage.Contains("manually"))
+                throw new InvalidOperationException("Permission error did not provide recovery guidance.");
+            if (AppUpdater.GetUpdateErrorMessage(new IOException("other error")) != "other error")
+                throw new InvalidOperationException("Unrelated errors should retain their original message.");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
 
     private static void VersionComparisonLogic()
     {
