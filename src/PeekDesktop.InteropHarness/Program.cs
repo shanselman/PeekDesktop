@@ -19,6 +19,12 @@ internal static class Program
 
         var failures = new List<string>();
 
+        RunTest("Fly Away recovery serialization", options, failures, FlyAwayRecoverySerialization);
+        RunTest("Fly Away interrupted frames", options, failures, FlyAwayInterruptedFrames);
+        RunTest("Fly Away recovery invalid handles", options, failures, FlyAwayRecoveryInvalidHandles);
+        if (args.Contains("--recovery-only"))
+            return failures.Count == 0 ? 0 : 1;
+
         RunTest("API surface smoke", options, failures, ApiSurfaceSmoke);
         RunTest("Invalid handle matrix", options, failures, InvalidHandleMatrix);
         RunTest("Point/role fuzz", options, failures, PointAndRoleFuzz);
@@ -28,8 +34,6 @@ internal static class Program
         RunTest("Notification state stress", options, failures, NotificationStateStress);
         RunTest("Malformed input contracts", options, failures, MalformedInputContracts);
         RunTest("Mouse click routing logic", options, failures, MouseClickRoutingLogic);
-        RunTest("Fly Away recovery serialization", options, failures, FlyAwayRecoverySerialization);
-        RunTest("Fly Away recovery invalid handles", options, failures, FlyAwayRecoveryInvalidHandles);
         RunTest($"Leak probe ({options.Iterations:N0} iterations)", options, failures, () => LeakProbe(options));
 
         // Auto-updater tests
@@ -337,6 +341,48 @@ internal static class Program
         {
             throw new InvalidOperationException("Fly Away recovery snapshot did not round-trip.");
         }
+    }
+
+    private static void FlyAwayInterruptedFrames()
+    {
+        // Primary work area ends at (1920, 1040); a portrait display starts at (1920, 500).
+        var start = new NativeMethods.RECT { Left = 1200, Top = 600, Right = 1800, Bottom = 1000 };
+        var target = new NativeMethods.RECT { Left = 1984, Top = 1104, Right = 2584, Bottom = 1504 };
+        var saved = new FlyAwayRecoveryWindow(123, 42, default, start, start, target);
+        var snapshot = FlyAwayRecovery.Deserialize(FlyAwayRecovery.Serialize([saved])).Single();
+        bool Recover(NativeMethods.RECT rect) => FlyAwayRecovery.ShouldRecover(snapshot, rect, true, false);
+
+        // Halfway through the steps, cubic easing has traversed 7/8 of the distance.
+        var outbound = new NativeMethods.RECT { Left = 1886, Top = 1041, Right = 2486, Bottom = 1441 };
+        var inbound = new NativeMethods.RECT { Left = 1298, Top = 663, Right = 1898, Bottom = 1063 };
+        var returning = FlyAwayRecovery.Deserialize(FlyAwayRecovery.Serialize([saved with { ReturnStart = target }])).Single();
+        bool RecoverReturn(NativeMethods.RECT rect) => FlyAwayRecovery.ShouldRecover(returning, rect, true, false);
+        if (!Recover(outbound) || !RecoverReturn(inbound) || !Recover(target) || !RecoverReturn(target))
+            throw new InvalidOperationException("Interrupted Fly Away frames on a monitor were skipped.");
+
+        if (Recover(inbound) || RecoverReturn(outbound) || RecoverReturn(start))
+            throw new InvalidOperationException("A frame from the wrong animation phase was accepted.");
+
+        var moved = outbound;
+        moved.Left++;
+        moved.Right++;
+        var resized = target;
+        resized.Bottom--;
+        if (Recover(start) || Recover(moved) || Recover(resized)
+            || FlyAwayRecovery.ShouldRecover(saved with { ReturnStart = moved }, moved, true, false)
+            || FlyAwayRecovery.ShouldRecover(snapshot, target, true, true))
+            throw new InvalidOperationException("Unchanged or user-adjusted windows must not be restored.");
+
+        var shifted = saved with { ReturnStart = new NativeMethods.RECT { Left = 2000, Top = 1120, Right = 2600, Bottom = 1520 } };
+        var shiftedFrame = new NativeMethods.RECT { Left = 1300, Top = 665, Right = 1900, Bottom = 1065 };
+        if (!FlyAwayRecovery.ShouldRecover(shifted, shiftedFrame, true, false)
+            || FlyAwayRecovery.ShouldRecover(shifted, inbound, true, false))
+            throw new InvalidOperationException("Return recovery did not use the actual return origin.");
+
+        var legacy = FlyAwayRecovery.Deserialize("""{"schemaVersion":1,"windows":[{"handle":123,"processId":42}]}"""u8).Single();
+        if (FlyAwayRecovery.ShouldRecover(legacy, outbound, true, false)
+            || !FlyAwayRecovery.ShouldRecover(legacy, target, false, false))
+            throw new InvalidOperationException("Legacy snapshots should recover only offscreen windows.");
     }
 
     private static void FlyAwayRecoveryInvalidHandles()

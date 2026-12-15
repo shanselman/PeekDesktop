@@ -12,11 +12,12 @@ namespace PeekDesktop;
 /// </summary>
 public sealed class WindowTracker
 {
-    private const int AnimationSteps = 12;
+    internal const int AnimationSteps = 12;
     private const int AnimationDurationMs = 160;
     private const int OffscreenMargin = 64;
 
     private readonly List<WindowInfo> _savedWindows = new();
+    private List<FlyAwayRecoveryWindow>? _flyAwaySnapshot;
 
     public bool HasWindows => _savedWindows.Count > 0;
     public int SavedWindowCount => _savedWindows.Count;
@@ -27,7 +28,7 @@ public sealed class WindowTracker
     public void CaptureWindows()
     {
         var stopwatch = Stopwatch.StartNew();
-        _savedWindows.Clear();
+        ClearSavedWindows();
 
         NativeMethods.EnumWindows((hwnd, _) =>
         {
@@ -69,6 +70,7 @@ public sealed class WindowTracker
     public void ClearSavedWindows()
     {
         _savedWindows.Clear();
+        _flyAwaySnapshot = null;
     }
 
     public IntPtr[] GetSavedWindowHandlesSnapshot()
@@ -115,11 +117,14 @@ public sealed class WindowTracker
                 continue;
 
             recoverableWindows.Add(window);
+            var start = GetRestoreBounds(window);
             recoverySnapshot.Add(new FlyAwayRecoveryWindow(
                 window.Handle.ToInt64(),
                 processId,
                 window.Placement,
-                window.Bounds));
+                window.Bounds,
+                start,
+                ComputeFlyAwayTarget(start)));
         }
 
         if (recoverySnapshot.Count == 0)
@@ -135,8 +140,10 @@ public sealed class WindowTracker
         }
 
         var animationWindows = new List<AnimatedWindow>(recoverableWindows.Count);
-        foreach (var window in recoverableWindows)
+        bool pathChanged = false;
+        for (int i = 0; i < recoverableWindows.Count; i++)
         {
+            var window = recoverableWindows[i];
             var workingPlacement = window.Placement;
             workingPlacement.length = Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>();
 
@@ -149,10 +156,31 @@ public sealed class WindowTracker
             NativeMethods.ShowWindow(window.Handle, NativeMethods.SW_SHOWNOACTIVATE);
 
             NativeMethods.RECT startBounds = GetCurrentBounds(window);
-            NativeMethods.RECT targetBounds = ComputeFlyAwayTarget(startBounds);
+            var saved = recoverySnapshot[i];
+            var targetBounds = saved.Target;
+            // Restoring a maximized window can change its size and screen coordinates.
+            if (!startBounds.Equals(saved.Start))
+            {
+                targetBounds = ComputeFlyAwayTarget(startBounds);
+                recoverySnapshot[i] = saved with { Start = startBounds, Target = targetBounds };
+                pathChanged = true;
+            }
             animationWindows.Add(new AnimatedWindow(window.Handle, startBounds, targetBounds));
         }
 
+        if (pathChanged && !FlyAwayRecovery.TryWriteSnapshot(recoverySnapshot))
+        {
+            AppDiagnostics.Log("Fly Away aborted because the updated animation path could not be persisted");
+            foreach (var window in recoverableWindows)
+            {
+                var placement = window.Placement;
+                NativeMethods.SetWindowPlacement(window.Handle, ref placement);
+            }
+            FlyAwayRecovery.ClearSnapshot();
+            return false;
+        }
+
+        _flyAwaySnapshot = recoverySnapshot;
         AnimateWindows(animationWindows);
         AppDiagnostics.Metric($"FlyAwayAll: {animationWindows.Count} window(s) in {stopwatch.ElapsedMilliseconds}ms");
         return animationWindows.Count > 0;
@@ -183,7 +211,20 @@ public sealed class WindowTracker
                 animationWindows.Add(new AnimatedWindow(info.Handle, startBounds, endBounds));
             }
 
-            AnimateWindows(animationWindows);
+            if (_flyAwaySnapshot is { } snapshot && animationWindows.Count > 0)
+            {
+                var paths = animationWindows.ToDictionary(window => window.Handle);
+                for (int i = 0; i < snapshot.Count; i++)
+                {
+                    if (paths.TryGetValue(new IntPtr(snapshot[i].Handle), out var path))
+                        snapshot[i] = snapshot[i] with { ReturnStart = path.StartBounds };
+                }
+
+                if (FlyAwayRecovery.TryWriteSnapshot(snapshot))
+                    AnimateWindows(animationWindows);
+                else
+                    AppDiagnostics.Log("Skipping return animation because its recovery path could not be saved");
+            }
         }
 
         // Restore in reverse order (bottom windows first) to preserve Z-order
@@ -204,7 +245,7 @@ public sealed class WindowTracker
             restoredCount++;
         }
 
-        _savedWindows.Clear();
+        ClearSavedWindows();
         if (peekMode == PeekMode.FlyAway)
             FlyAwayRecovery.ClearSnapshot();
 
@@ -330,14 +371,12 @@ public sealed class WindowTracker
 
         for (int step = 1; step <= AnimationSteps; step++)
         {
-            double progress = EaseOutCubic(step / (double)AnimationSteps);
-
             foreach (var window in windows)
             {
                 if (!NativeMethods.IsWindow(window.Handle))
                     continue;
 
-                NativeMethods.RECT frame = LerpRect(window.StartBounds, window.EndBounds, progress);
+                NativeMethods.RECT frame = AnimationFrame(window.StartBounds, window.EndBounds, step);
                 int width = Math.Max(1, frame.Right - frame.Left);
                 int height = Math.Max(1, frame.Bottom - frame.Top);
 
@@ -361,8 +400,9 @@ public sealed class WindowTracker
         return 1d - (inverse * inverse * inverse);
     }
 
-    private static NativeMethods.RECT LerpRect(NativeMethods.RECT from, NativeMethods.RECT to, double t)
+    internal static NativeMethods.RECT AnimationFrame(NativeMethods.RECT from, NativeMethods.RECT to, int step)
     {
+        double t = EaseOutCubic(step / (double)AnimationSteps);
         return new NativeMethods.RECT
         {
             Left = Lerp(from.Left, to.Left, t),

@@ -9,7 +9,10 @@ internal readonly record struct FlyAwayRecoveryWindow(
     long Handle,
     uint ProcessId,
     NativeMethods.WINDOWPLACEMENT Placement,
-    NativeMethods.RECT Bounds);
+    NativeMethods.RECT Bounds,
+    NativeMethods.RECT Start = default,
+    NativeMethods.RECT Target = default,
+    NativeMethods.RECT? ReturnStart = null);
 
 internal readonly record struct FlyAwayRecoveryResult(int Recovered, int Skipped);
 
@@ -136,7 +139,8 @@ internal static class FlyAwayRecovery
             }
 
             NativeMethods.RECT currentBounds;
-            if (NativeMethods.IsIconic(hwnd))
+            bool minimized = NativeMethods.IsIconic(hwnd);
+            if (minimized)
             {
                 var currentPlacement = new NativeMethods.WINDOWPLACEMENT
                 {
@@ -157,7 +161,8 @@ internal static class FlyAwayRecovery
             }
 
             NativeMethods.RECT monitorProbe = currentBounds;
-            if (NativeMethods.MonitorFromRect(ref monitorProbe, NativeMethods.MONITOR_DEFAULTTONULL) != IntPtr.Zero)
+            bool onMonitor = NativeMethods.MonitorFromRect(ref monitorProbe, NativeMethods.MONITOR_DEFAULTTONULL) != IntPtr.Zero;
+            if (!ShouldRecover(window, currentBounds, onMonitor, minimized))
             {
                 skipped++;
                 continue;
@@ -172,6 +177,39 @@ internal static class FlyAwayRecovery
         }
 
         return new FlyAwayRecoveryResult(recovered, skipped);
+    }
+
+    internal static bool ShouldRecover(
+        FlyAwayRecoveryWindow window, NativeMethods.RECT current, bool onMonitor, bool minimized)
+    {
+        if (!onMonitor)
+            return true;
+
+        // Older snapshots lack a path. Never infer one from the current monitor layout.
+        var start = window.Start;
+        var target = window.Target;
+        if (minimized || start.Right <= start.Left || start.Bottom <= start.Top
+            || target.Right <= target.Left || target.Bottom <= target.Top
+            || current.Equals(window.Bounds) || current.Equals(start))
+            return false;
+
+        // Until the first asynchronous return move lands, only trust an outbound frame.
+        if (window.ReturnStart is { } returning && !current.Equals(returning))
+        {
+            start = returning;
+            target = window.Placement.showCmd == NativeMethods.SW_MAXIMIZE
+                ? window.Placement.rcNormalPosition : window.Bounds;
+            if (start.Right <= start.Left || start.Bottom <= start.Top
+                || target.Right <= target.Left || target.Bottom <= target.Top)
+                return false;
+        }
+
+        for (int step = 1; step <= WindowTracker.AnimationSteps; step++)
+        {
+            if (current.Equals(WindowTracker.AnimationFrame(start, target, step)))
+                return true;
+        }
+        return false;
     }
 
     internal static void ClearSnapshot()
@@ -208,6 +246,10 @@ internal static class FlyAwayRecovery
             writer.WriteNumber("maxY", placement.ptMaxPosition.y);
             WriteRect(writer, "normal", placement.rcNormalPosition);
             WriteRect(writer, "bounds", window.Bounds);
+            WriteRect(writer, "start", window.Start);
+            WriteRect(writer, "target", window.Target);
+            if (window.ReturnStart is { } returning)
+                WriteRect(writer, "returnStart", returning);
             writer.WriteEndObject();
         }
 
@@ -277,6 +319,9 @@ internal static class FlyAwayRecovery
         uint processId = 0;
         var placement = new NativeMethods.WINDOWPLACEMENT();
         var bounds = new NativeMethods.RECT();
+        var start = new NativeMethods.RECT();
+        var target = new NativeMethods.RECT();
+        NativeMethods.RECT? returnStart = null;
 
         while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
         {
@@ -331,6 +376,18 @@ internal static class FlyAwayRecovery
             {
                 bounds = ReadRect(ref reader);
             }
+            else if (reader.ValueTextEquals("start"u8))
+            {
+                start = ReadRect(ref reader);
+            }
+            else if (reader.ValueTextEquals("target"u8))
+            {
+                target = ReadRect(ref reader);
+            }
+            else if (reader.ValueTextEquals("returnStart"u8))
+            {
+                returnStart = ReadRect(ref reader);
+            }
             else
             {
                 reader.Read();
@@ -339,7 +396,7 @@ internal static class FlyAwayRecovery
         }
 
         placement.length = Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>();
-        return new FlyAwayRecoveryWindow(handle, processId, placement, bounds);
+        return new FlyAwayRecoveryWindow(handle, processId, placement, bounds, start, target, returnStart);
     }
 
     private static void WriteRect(
